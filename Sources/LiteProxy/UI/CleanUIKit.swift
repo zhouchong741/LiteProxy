@@ -130,6 +130,7 @@ struct SubtleSegmentButton: View {
     let title: String
     let isActive: Bool
     var fontSize: CGFloat = 11.5
+    var expandWidth: Bool = false
     let action: () -> Void
 
     @LocalState private var isHovered: Bool = false
@@ -137,31 +138,44 @@ struct SubtleSegmentButton: View {
     var body: some View {
         Button(action: action) {
             Text(verbatim: title)
-                .font(.system(size: fontSize, weight: .regular))
+                .font(.system(size: fontSize, weight: isActive ? .medium : .regular))
                 .foregroundStyle(isActive || isHovered ? Color.primary : Color.secondary)
-                .fixedSize()
+                .lineLimit(1)
+                .modifier(SegmentWidthModifier(expandWidth: expandWidth))
                 .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(
-                Group {
-                    if isActive {
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(Color(nsColor: .textBackgroundColor))
-                            .shadow(color: .black.opacity(0.08), radius: 1, x: 0, y: 0.5)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5)
-                                    .stroke(Color.primary.opacity(0.06), lineWidth: 0.5)
-                            )
-                    } else {
-                        Color.clear
+                .padding(.vertical, 3.5)
+                .background(
+                    Group {
+                        if isActive {
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(Color(nsColor: .textBackgroundColor))
+                                .shadow(color: .black.opacity(0.08), radius: 1, x: 0, y: 0.5)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5)
+                                        .stroke(Color.primary.opacity(0.06), lineWidth: 0.5)
+                                )
+                        } else {
+                            Color.clear
+                        }
                     }
-                }
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 5))
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
             isHovered = hovering
+        }
+    }
+}
+
+private struct SegmentWidthModifier: ViewModifier {
+    let expandWidth: Bool
+
+    func body(content: Content) -> some View {
+        if expandWidth {
+            content.frame(maxWidth: .infinity)
+        } else {
+            content.fixedSize()
         }
     }
 }
@@ -263,22 +277,170 @@ struct GhostCopyIconButton: View {
 struct SolidMinimalButton: View {
     let title: String
     var disabled: Bool = false
+    var height: CGFloat = 26
     let action: () -> Void
+
+    @LocalState private var isHovered: Bool = false
 
     var body: some View {
         Button(action: action) {
             Text(verbatim: title)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color(nsColor: .textBackgroundColor))
+                .foregroundStyle(
+                    disabled
+                        ? Color.primary.opacity(0.36)
+                        : Color(nsColor: .textBackgroundColor)
+                )
                 .padding(.horizontal, 12)
-                .frame(height: 26)
+                .frame(height: height)
                 .background(
-                    Color.primary.opacity(disabled ? 0.35 : 0.9),
+                    disabled
+                        ? Color.primary.opacity(0.12)
+                        : Color.primary.opacity(isHovered ? 0.98 : 0.88),
                     in: RoundedRectangle(cornerRadius: 6)
                 )
+                .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
+/// 轻描边次级按钮（用于弹窗内显性次级操作）
+struct SubtleOutlineButton: View {
+    let title: String
+    var dotColor: Color? = nil
+    var systemIcon: String? = nil
+    var destructiveHover: Bool = false
+    var disabled: Bool = false
+    var fontSize: CGFloat = 12
+    var height: CGFloat = 26
+    var horizontalPadding: CGFloat = 10
+    let action: () -> Void
+
+    @LocalState private var isHovered: Bool = false
+
+    var body: some View {
+        let isDestructiveActive = destructiveHover && isHovered && !disabled
+        let fgColor: Color = isDestructiveActive
+            ? AppPalette.status5xx
+            : (destructiveHover ? .secondary : .primary)
+        let bgColor: Color = isDestructiveActive
+            ? AppPalette.status5xx.opacity(0.10)
+            : ((isHovered && !disabled) ? Color.primary.opacity(0.05) : Color(nsColor: .textBackgroundColor))
+        let borderColor: Color = isDestructiveActive
+            ? AppPalette.status5xx.opacity(0.35)
+            : Color.primary.opacity((isHovered && !disabled) ? 0.28 : (destructiveHover ? 0.10 : 0.14))
+
+        Button(action: action) {
+            HStack(spacing: 5.5) {
+                if let dotColor {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 6, height: 6)
+                }
+                if let systemIcon {
+                    Image(systemName: systemIcon)
+                        .font(.system(size: fontSize - 0.5, weight: .regular))
+                        .foregroundStyle(isDestructiveActive ? AppPalette.status5xx : Color.secondary)
+                }
+                Text(verbatim: title)
+                    .font(.system(size: fontSize, weight: .medium))
+                    .foregroundStyle(fgColor)
+            }
+            .padding(.horizontal, horizontalPadding)
+            .frame(height: height)
+            .background(bgColor, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(borderColor, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1)
+        .fixedSize()
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
+/// 整行可点击的极简拨动开关行（替代原生高饱和蓝色复选框）
+struct MinimalSwitchRow: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    @LocalState private var isHovered: Bool = false
+
+    var body: some View {
+        Button {
+            isOn.toggle()
+        } label: {
+            HStack(spacing: 10) {
+                Text(verbatim: title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                ZStack(alignment: isOn ? .trailing : .leading) {
+                    Capsule()
+                        .fill(isOn ? AppPalette.status2xx : Color.primary.opacity(0.15))
+                        .frame(width: 28, height: 16)
+
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 12, height: 12)
+                        .shadow(color: .black.opacity(0.18), radius: 1, x: 0, y: 0.5)
+                        .padding(2)
+                }
+                .animation(.easeOut(duration: 0.14), value: isOn)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                isHovered ? Color.primary.opacity(0.045) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
+/// 统一柔和移除按钮（静默浅灰 ×，悬停浮现柔和珊瑚红）
+struct MinimalRemoveIconButton: View {
+    var helpText: String = ""
+    let action: () -> Void
+
+    @LocalState private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(isHovered ? AppPalette.status5xx : Color.secondary.opacity(0.65))
+                .frame(width: 20, height: 20)
+                .background(
+                    isHovered ? AppPalette.status5xx.opacity(0.12) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 4)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 4))
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .onHover { hovering in
+            isHovered = hovering
+        }
     }
 }
 
@@ -451,5 +613,208 @@ extension View {
     /// 挂载在 ScrollView 内部的内容视图上，使外层 NSScrollView 使用极细浅色滚动条
     func subtleScrollbar() -> some View {
         background(SubtleScrollConfigurator().frame(width: 0, height: 0))
+    }
+}
+
+extension Notification.Name {
+    static let triggerFind = Notification.Name("LiteProxy.TriggerFind")
+    static let focusResponseSearch = Notification.Name("LiteProxy.FocusResponseSearch")
+}
+
+/// 保证非编辑态、占位符、编辑态（Field Editor）绘制矩形完全一致，聚焦时零像素偏移
+private final class VerticallyCenteredTextFieldCell: NSTextFieldCell {
+    private func adjustedRect(for rect: NSRect) -> NSRect {
+        let ascender = font?.ascender ?? 10
+        let descender = font?.descender ?? -3
+        let leading = font?.leading ?? 0
+        let lineHeight = ceil(ascender - descender + leading)
+        // 幂等保护：select(withFrame:) 可能接收已经被 drawingRect 裁剪过的矩形，仅在高度确实大于单行时才垂直居中
+        guard rect.height > lineHeight + 3 else {
+            return rect
+        }
+        let dy = floor(max(0, (rect.height - lineHeight) / 2.0))
+        return NSRect(
+            x: rect.origin.x,
+            y: rect.origin.y + dy,
+            width: rect.width,
+            height: min(rect.height, lineHeight + 2)
+        )
+    }
+
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        adjustedRect(for: rect)
+    }
+
+    override func edit(
+        withFrame rect: NSRect,
+        in controlView: NSView,
+        editor textObj: NSText,
+        delegate: Any?,
+        event: NSEvent?
+    ) {
+        super.edit(withFrame: adjustedRect(for: rect), in: controlView, editor: textObj, delegate: delegate, event: event)
+        configureFieldEditor(textObj)
+    }
+
+    override func select(
+        withFrame rect: NSRect,
+        in controlView: NSView,
+        editor textObj: NSText,
+        delegate: Any?,
+        start selStart: Int,
+        length selLength: Int
+    ) {
+        super.select(withFrame: adjustedRect(for: rect), in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
+        configureFieldEditor(textObj)
+    }
+
+    private func configureFieldEditor(_ textObj: NSText) {
+        guard let tv = textObj as? NSTextView else { return }
+        tv.textContainerInset = .zero
+        tv.textContainer?.lineFragmentPadding = 2
+    }
+}
+
+private final class FocusableSearchTextField: NSTextField {
+    var pendingFocus: Bool = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard pendingFocus, let window else { return }
+        pendingFocus = false
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window else { return }
+            window.makeKey()
+            window.makeFirstResponder(self)
+            if !self.stringValue.isEmpty {
+                self.currentEditor()?.selectAll(nil)
+            }
+        }
+    }
+}
+
+/// 聚焦零位移单行搜索输入框（支持外部 focusToken 编程式拉起焦点及 Enter/Shift+Enter 导航）
+struct StableSearchField: NSViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    var fontSize: CGFloat = 11.5
+    var focusToken: Int = 0
+    var onFocusChange: ((Bool) -> Void)? = nil
+    var onSubmit: (() -> Void)? = nil
+    var onShiftSubmit: (() -> Void)? = nil
+    var onEscape: (() -> Void)? = nil
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = FocusableSearchTextField()
+        let cell = VerticallyCenteredTextFieldCell(textCell: "")
+        cell.isEditable = true
+        cell.isSelectable = true
+        cell.isScrollable = true
+        cell.wraps = false
+        cell.usesSingleLineMode = true
+        cell.lineBreakMode = .byTruncatingTail
+        field.cell = cell
+
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: fontSize)
+        field.textColor = .labelColor
+        field.stringValue = text
+        field.placeholderAttributedString = makePlaceholder(placeholder)
+        field.delegate = context.coordinator
+
+        context.coordinator.applyFocusIfNeeded(focusToken: focusToken, field: field)
+        return field
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        if nsView.stringValue != text {
+            nsView.stringValue = text
+        }
+        if nsView.placeholderAttributedString?.string != placeholder {
+            nsView.placeholderAttributedString = makePlaceholder(placeholder)
+        }
+        context.coordinator.applyFocusIfNeeded(focusToken: focusToken, field: nsView)
+    }
+
+    private func makePlaceholder(_ value: String) -> NSAttributedString {
+        NSAttributedString(
+            string: value,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: fontSize),
+                .foregroundColor: NSColor.tertiaryLabelColor
+            ]
+        )
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: StableSearchField
+        var lastHandledFocusToken: Int = 0
+
+        init(_ parent: StableSearchField) {
+            self.parent = parent
+        }
+
+        func applyFocusIfNeeded(focusToken: Int, field: NSTextField) {
+            guard focusToken > 0, focusToken != lastHandledFocusToken else { return }
+            guard let focusField = field as? FocusableSearchTextField else { return }
+            if focusField.window == nil {
+                focusField.pendingFocus = true
+                return
+            }
+            lastHandledFocusToken = focusToken
+            focusField.pendingFocus = false
+            DispatchQueue.main.async { [weak focusField] in
+                guard let focusField, let window = focusField.window else { return }
+                window.makeKey()
+                window.makeFirstResponder(focusField)
+                if !focusField.stringValue.isEmpty {
+                    focusField.currentEditor()?.selectAll(nil)
+                }
+            }
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            if parent.text != field.stringValue {
+                parent.text = field.stringValue
+            }
+        }
+
+        func controlTextDidBeginEditing(_ obj: Notification) {
+            parent.onFocusChange?(true)
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            parent.onFocusChange?(false)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                let isShift = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
+                if isShift {
+                    parent.onShiftSubmit?()
+                } else {
+                    parent.onSubmit?()
+                }
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                if let onEscape = parent.onEscape {
+                    onEscape()
+                } else {
+                    control.window?.makeFirstResponder(nil)
+                }
+                return true
+            }
+            return false
+        }
     }
 }

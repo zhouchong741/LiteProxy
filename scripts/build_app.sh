@@ -30,10 +30,9 @@ swift - "$ICON_WORK/base_1024.png" <<'SWIFT_EOF'
 import AppKit
 import CoreGraphics
 
-// 抓包流探针图标（左右对称）：浅钛银底座 + 双侧信号弧 + 深色面板 + 对称脉冲柱
+// 请求/响应图标：浅色底座 + JSON 花括号 { } + 上行请求（蓝）/ 下行响应（绿）
 let outPath = CommandLine.arguments[1]
-let size: CGFloat = 1024
-let u: CGFloat = 4 // 256 单位 → 1024 像素
+let S: CGFloat = 1024
 
 let rep = NSBitmapImageRep(
     bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024,
@@ -45,63 +44,51 @@ let ctx = NSGraphicsContext(bitmapImageRep: rep)!
 NSGraphicsContext.current = ctx
 let cg = ctx.cgContext
 
-func P(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * u, y: size - y * u) }
+func P(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: S - y) }
 func rgb(_ hex: UInt32, _ a: CGFloat = 1) -> CGColor {
     NSColor(calibratedRed: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255,
             blue: CGFloat(hex & 255) / 255, alpha: a).cgColor
 }
-func vGradient(_ top: UInt32, _ bottom: UInt32, in rect: CGRect) {
-    let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [rgb(top), rgb(bottom)] as CFArray, locations: [0, 1])!
-    cg.drawLinearGradient(g, start: CGPoint(x: 0, y: rect.maxY), end: CGPoint(x: 0, y: rect.minY), options: [])
+
+// 底座（Apple 图标网格：824 主体 + 100 边距）
+let body = CGRect(x: 100, y: 100, width: 824, height: 824)
+let bodyPath = CGPath(roundedRect: body, cornerWidth: 185, cornerHeight: 185, transform: nil)
+cg.saveGState()
+cg.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: rgb(0x000000, 0.22))
+cg.addPath(bodyPath); cg.setFillColor(rgb(0xDCE2EA)); cg.fillPath()
+cg.restoreGState()
+cg.saveGState()
+cg.addPath(bodyPath); cg.clip()
+let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [rgb(0xF7F9FB), rgb(0xDCE2EA)] as CFArray, locations: [0, 1])!
+cg.drawLinearGradient(g, start: CGPoint(x: 0, y: body.maxY), end: CGPoint(x: 0, y: body.minY), options: [])
+cg.restoreGState()
+cg.addPath(bodyPath); cg.setStrokeColor(rgb(0x1E232B, 0.10)); cg.setLineWidth(4); cg.strokePath()
+
+cg.setLineCap(.round); cg.setLineJoin(.round)
+func stroke(_ w: CGFloat, _ c: CGColor) { cg.setLineWidth(w); cg.setStrokeColor(c); cg.strokePath() }
+func line(_ pts: [CGPoint], _ w: CGFloat, _ c: CGColor) {
+    cg.beginPath(); cg.move(to: pts[0]); for p in pts.dropFirst() { cg.addLine(to: p) }; stroke(w, c)
 }
 
-// 底座
-let baseRect = CGRect(x: 24 * u, y: 24 * u, width: 208 * u, height: 208 * u)
-let basePath = CGPath(roundedRect: baseRect, cornerWidth: 190, cornerHeight: 190, transform: nil)
-cg.saveGState()
-cg.setShadow(offset: CGSize(width: 0, height: -14), blur: 22, color: rgb(0x000000, 0.28))
-cg.addPath(basePath); cg.setFillColor(rgb(0xDDE3EC)); cg.fillPath()
-cg.restoreGState()
-cg.saveGState()
-cg.addPath(basePath); cg.clip()
-vGradient(0xF5F7FA, 0xDDE3EC, in: baseRect)
-cg.restoreGState()
-cg.addPath(basePath); cg.setStrokeColor(rgb(0x1E232B, 0.10)); cg.setLineWidth(6); cg.strokePath()
-
-cg.setLineCap(.round)
-
-// 两侧信号弧（左右镜像）
-func arc(_ x0: CGFloat, _ y0: CGFloat, _ cx: CGFloat, _ cy: CGFloat, _ x1: CGFloat, _ y1: CGFloat, alpha: CGFloat) {
-    for mirror in [false, true] {
-        let m: (CGFloat) -> CGFloat = { mirror ? 256 - $0 : $0 }
-        cg.beginPath()
-        cg.move(to: P(m(x0), y0))
-        cg.addQuadCurve(to: P(m(x1), y1), control: P(m(cx), cy))
-        cg.setStrokeColor(rgb(0x9AA4B4, alpha)); cg.setLineWidth(9 * u); cg.strokePath()
-    }
-}
-arc(55, 102, 46, 128, 55, 154, alpha: 1)
-arc(41, 90, 30, 128, 41, 166, alpha: 0.5)
-
-// 深色面板
-let panelRect = CGRect(x: 68 * u, y: size - 184 * u, width: 120 * u, height: 112 * u)
-let panelPath = CGPath(roundedRect: panelRect, cornerWidth: 22 * u, cornerHeight: 22 * u, transform: nil)
-cg.saveGState()
-cg.addPath(panelPath); cg.clip()
-vGradient(0x2E3541, 0x1A1F28, in: panelRect)
-cg.restoreGState()
-cg.addPath(panelPath); cg.setStrokeColor(rgb(0xFFFFFF, 0.18)); cg.setLineWidth(8); cg.strokePath()
-
-// 面板内对称脉冲柱（缩小并留白）
-let bars: [(CGFloat, CGFloat, UInt32)] = [
-    (100, 8, 0x7E9DC2), (114, 20, 0x7E9DC2), (128, 34, 0x68AD89), (142, 20, 0x7E9DC2), (156, 8, 0x7E9DC2)
-]
-cg.setLineWidth(8 * u)
-for (x, h, c) in bars {
+// 花括号 { }（左右镜像）
+for mirror in [false, true] {
+    let X: (CGFloat) -> CGFloat = { mirror ? 1024 - $0 : $0 }
     cg.beginPath()
-    cg.move(to: P(x, 128 - h)); cg.addLine(to: P(x, 128 + h))
-    cg.setStrokeColor(rgb(c)); cg.strokePath()
+    cg.move(to: P(X(340), 300))
+    cg.addQuadCurve(to: P(X(290), 350), control: P(X(290), 300))
+    cg.addLine(to: P(X(290), 462))
+    cg.addQuadCurve(to: P(X(236), 512), control: P(X(290), 512))
+    cg.addQuadCurve(to: P(X(290), 562), control: P(X(290), 512))
+    cg.addLine(to: P(X(290), 674))
+    cg.addQuadCurve(to: P(X(340), 724), control: P(X(290), 724))
+    stroke(38, rgb(0x8A94A6))
 }
+
+// ↑ 请求（蓝） ↓ 响应（绿）
+line([P(448, 650), P(448, 380)], 44, rgb(0x5F82AE))
+line([P(386, 440), P(448, 374), P(510, 440)], 44, rgb(0x5F82AE))
+line([P(576, 374), P(576, 644)], 44, rgb(0x4E9A72))
+line([P(514, 584), P(576, 650), P(638, 584)], 44, rgb(0x4E9A72))
 
 NSGraphicsContext.restoreGraphicsState()
 try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: outPath))
@@ -182,5 +169,6 @@ if [[ "${INSTALL:-1}" != "0" ]]; then
   sleep 0.5
   rm -rf "/Applications/${APP_NAME}.app"
   cp -R "$APP_BUNDLE" "/Applications/"
-  echo "📲 Installed to /Applications/${APP_NAME}.app"
+  rm -rf "$APP_BUNDLE"
+  echo "📲 Installed to /Applications/${APP_NAME}.app (cleaned dist bundle)"
 fi

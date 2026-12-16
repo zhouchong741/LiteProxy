@@ -2,12 +2,15 @@ import AppKit
 import SwiftUI
 
 final class LiteProxyAppDelegate: NSObject, NSApplicationDelegate {
+    private var mouseDownMonitor: Any?
+    private var keyDownMonitor: Any?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
 
         // 点击输入框以外的任意位置时，释放输入框焦点（不吞事件）
-        NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+        mouseDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
             guard let window = event.window,
                   let editor = window.firstResponder as? NSTextView,
                   editor.isFieldEditor,
@@ -18,6 +21,19 @@ final class LiteProxyAppDelegate: NSObject, NSApplicationDelegate {
                 || (owner != nil && (hit === owner || hit.isDescendant(of: owner!)))
             if !clickedInside {
                 window.makeFirstResponder(nil)
+            }
+            return event
+        }
+
+        // Command + F 触发上下文智能搜索（请求列表 / Response 页内查找），并吞掉事件避免系统查找面板抢占
+        keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let relevantMods: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+            let mods = event.modifierFlags.intersection(relevantMods)
+            let isFKey = (event.keyCode == 3) || (event.charactersIgnoringModifiers?.lowercased() == "f")
+            let targetWindow = event.window ?? NSApp.keyWindow
+            if mods == .command, isFKey, targetWindow?.attachedSheet == nil {
+                NotificationCenter.default.post(name: .triggerFind, object: nil)
+                return nil
             }
             return event
         }
@@ -96,6 +112,13 @@ struct LiteProxyGUIApp: App {
                     store.clear()
                 }
                 .keyboardShortcut("k", modifiers: .command)
+
+                Divider()
+
+                Button(store.language == .zh ? "查找" : "Find") {
+                    NotificationCenter.default.post(name: .triggerFind, object: nil)
+                }
+                .keyboardShortcut("f", modifiers: .command)
             }
         }
     }

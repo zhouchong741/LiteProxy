@@ -1,21 +1,25 @@
 import AppKit
 import SwiftUI
 
+private enum SearchPaneTarget {
+    case list
+    case response
+}
+
 struct WorkspaceView: View {
     @Bindable var store: TrafficStore
     @Bindable var server: ProxyServer
 
     @LocalState private var showMobileSheet: Bool = false
     @LocalState private var showNoisePopover: Bool = false
+    @LocalState private var showColumnPopover: Bool = false
     @LocalState private var newNoiseInput: String = ""
-    @LocalState private var copiedAddress: Bool = false
+    @LocalState private var activeSearchPane: SearchPaneTarget = .list
+    @LocalState private var listSearchFocusToken: Int = 0
+    @LocalState private var isListSearchFocused: Bool = false
 
     private var strings: AppStrings {
         store.strings
-    }
-
-    private var lanIP: String {
-        NetworkUtils.primaryLANIP()
     }
 
     var body: some View {
@@ -29,6 +33,25 @@ struct WorkspaceView: View {
         .background(Color(nsColor: .textBackgroundColor))
         .sheet(isPresented: $showMobileSheet) {
             MobileSetupSheet(store: store, server: server)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .triggerFind)) { _ in
+            let canSearchResponse = store.selectedSession.map { $0.state != .tunnel && !$0.isSSE } ?? false
+            if (activeSearchPane == .response || store.isLeftCollapsed) && canSearchResponse {
+                NotificationCenter.default.post(name: .focusResponseSearch, object: nil)
+            } else {
+                listSearchFocusToken += 1
+            }
+        }
+        .onAppear {
+            let clearInitialFocus = {
+                guard listSearchFocusToken == 0 else { return }
+                for window in NSApp.windows {
+                    window.initialFirstResponder = nil
+                    window.makeFirstResponder(nil)
+                }
+            }
+            DispatchQueue.main.async(execute: clearInitialFocus)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: clearInitialFocus)
         }
     }
 
@@ -66,20 +89,40 @@ struct WorkspaceView: View {
                     .frame(height: 14)
                     .padding(.horizontal, 4)
 
-                // 轻量细边搜索框（内置无框微胶囊「含报文/Body」开关，无放大镜、无原生紫色复选框）
+                // 极浅无跳跃列表搜索框（内置 ⌘F 提示与「含报文/Body」开关）
                 HStack(spacing: 4) {
-                    TextField(strings.searchPlaceholder, text: $store.searchText)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12))
-                        .frame(minWidth: 100)
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 10.5, weight: .regular))
+                        .foregroundStyle(Color.secondary.opacity(isListSearchFocused ? 0.72 : 0.48))
 
-                    if !store.searchText.isEmpty {
+                    StableSearchField(
+                        text: $store.searchText,
+                        placeholder: strings.searchPlaceholder,
+                        fontSize: 12,
+                        focusToken: listSearchFocusToken,
+                        onFocusChange: { focused in
+                            isListSearchFocused = focused
+                        }
+                    )
+                    .frame(minWidth: 86, maxWidth: .infinity, maxHeight: .infinity)
+
+                    if store.searchText.isEmpty {
+                        Text(verbatim: "⌘F")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(Color.secondary.opacity(0.50))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 3.5))
+                            .fixedSize()
+                    } else {
                         Button {
                             store.searchText = ""
                         } label: {
-                            Text(verbatim: "×")
-                                .font(.system(size: 12))
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8.5, weight: .semibold))
                                 .foregroundStyle(.secondary)
+                                .frame(width: 15, height: 16)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -100,14 +143,19 @@ struct WorkspaceView: View {
                     .buttonStyle(.plain)
                     .fixedSize()
                 }
-                .padding(.horizontal, 8)
-                .frame(minWidth: 150, maxWidth: 320)
+                .padding(.horizontal, 7)
+                .frame(minWidth: 168, maxWidth: 320)
                 .frame(height: 26)
-                .background(Color.primary.opacity(0.02), in: RoundedRectangle(cornerRadius: 6))
+                .background(Color.primary.opacity(0.022), in: RoundedRectangle(cornerRadius: 6))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+                        .stroke(
+                            Color.primary.opacity(isListSearchFocused ? 0.16 : 0.09),
+                            lineWidth: 1
+                        )
                 )
+                .animation(.easeOut(duration: 0.12), value: isListSearchFocused)
+                .help("\(strings.searchPlaceholder) (⌘F)")
 
                 // 筛选设置：类型 + 域名聚焦 + 降噪，统一收纳到一个图标
                 let activeFilterCount = store.noisePatterns.count + store.focusedHosts.count + (store.categoryFilter == .all ? 0 : 1)
@@ -136,29 +184,34 @@ struct WorkspaceView: View {
                 .popover(isPresented: $showNoisePopover, arrowEdge: .bottom) {
                     noiseAndHostPopover
                 }
+
+                // 自定义列设置：紧邻筛选图标，列表收起时自动隐藏，彻底释放列表宽度
+                if !store.isLeftCollapsed {
+                    Button {
+                        showColumnPopover.toggle()
+                    } label: {
+                        Image(systemName: "rectangle.split.3x1")
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(showColumnPopover ? Color.primary : Color.secondary)
+                            .frame(width: 26, height: 26)
+                            .background(
+                                showColumnPopover ? Color.primary.opacity(0.06) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 6)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                    .help(strings.colsTitle)
+                    .popover(isPresented: $showColumnPopover, arrowEdge: .bottom) {
+                        ColumnCustomizationPopoverView(store: store)
+                    }
+                }
             }
 
             Spacer(minLength: 8)
 
-            // 右侧：IP:Port 复制 + 代理配置 + 中英文微灰槽切换
+            // 右侧：代理配置 + 中英文切换
             HStack(spacing: 4) {
-                let addrText = "\(lanIP):\(String(server.port))"
-                GhostTextButton(
-                    title: copiedAddress ? strings.copied : addrText,
-                    widthPresets: [addrText, strings.copied],
-                    textAlignment: .center,
-                    isPrimaryText: false,
-                    forcePrimaryColor: copiedAddress,
-                    isMonospaced: true
-                ) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(addrText, forType: .string)
-                    copiedAddress = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                        copiedAddress = false
-                    }
-                }
-
                 GhostTextButton(title: strings.proxyAndCert) {
                     showMobileSheet = true
                 }
@@ -180,6 +233,11 @@ struct WorkspaceView: View {
         .padding(.horizontal, 10)
         .frame(height: 40)
         .background(Color(nsColor: .textBackgroundColor))
+        .onHover { hovering in
+            if hovering {
+                activeSearchPane = .list
+            }
+        }
     }
 
     // MARK: - 主工作台（黄金 38% : 62% 分栏，支持收起左栏）
@@ -189,12 +247,27 @@ struct WorkspaceView: View {
         if store.isLeftCollapsed {
             InspectorsView(session: store.selectedSession, strings: strings)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onHover { hovering in
+                    if hovering {
+                        activeSearchPane = .response
+                    }
+                }
         } else {
             HSplitView {
                 SessionTableView(store: store)
                     .frame(minWidth: 340, idealWidth: 465, maxWidth: 640)
+                    .onHover { hovering in
+                        if hovering {
+                            activeSearchPane = .list
+                        }
+                    }
                 InspectorsView(session: store.selectedSession, strings: strings)
                     .frame(minWidth: 520, idealWidth: 775, maxWidth: .infinity)
+                    .onHover { hovering in
+                        if hovering {
+                            activeSearchPane = .response
+                        }
+                    }
             }
         }
     }
@@ -227,7 +300,12 @@ struct WorkspaceView: View {
     // MARK: - 域名聚焦与杂音降噪 Popover
 
     private var noiseAndHostPopover: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let activeHosts = store.activeHostCounts.map(\.host)
+        let extraSelected = store.focusedHosts.subtracting(activeHosts).sorted()
+        let allItems: [String?] = [nil] + activeHosts + extraSelected
+
+        return VStack(alignment: .leading, spacing: 12) {
+            // 标题栏
             HStack {
                 Text(verbatim: strings.noiseTitle)
                     .font(.system(size: 13, weight: .semibold))
@@ -243,88 +321,89 @@ struct WorkspaceView: View {
 
             Divider()
 
-            // 类型筛选
+            // 类型筛选（等宽撑满微灰槽分段器）
             VStack(alignment: .leading, spacing: 6) {
                 Text(verbatim: strings.typeFilter)
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
-                HStack(spacing: 2) {
+                HStack(spacing: 3) {
                     ForEach(QuickFilter.allCases) { filter in
                         SubtleSegmentButton(
                             title: strings.filterTitle(filter),
-                            isActive: store.categoryFilter == filter
+                            isActive: store.categoryFilter == filter,
+                            expandWidth: true
                         ) {
                             store.categoryFilter = filter
                         }
                     }
                 }
-                .padding(2)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                .padding(3)
+                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
             }
 
             Divider()
 
-            // 域名聚焦
-            VStack(alignment: .leading, spacing: 6) {
-                Text(verbatim: strings.hostFocus)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-
-                let activeHosts = store.activeHostCounts.map(\.host)
-                let extraSelected = store.focusedHosts.subtracting(activeHosts).sorted()
-                let allItems: [String?] = [nil] + activeHosts + extraSelected
-
-                WrappingFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
-                    ForEach(Array(allItems.enumerated()), id: \.offset) { _, host in
-                        let isSelected = host.map { store.focusedHosts.contains($0) } ?? store.focusedHosts.isEmpty
-                        let title = host ?? strings.allHosts
-                        Button {
-                            if let host {
-                                store.toggleFocusedHost(host)
-                            } else {
+            // 域名聚焦（柔和浅雾绿选中胶囊）
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text(verbatim: strings.hostFocus)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if !store.focusedHosts.isEmpty {
+                        HStack(spacing: 5) {
+                            Text(verbatim: strings.selectedCount(store.focusedHosts.count))
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(AppPalette.statusBadge2xx)
+                            Text(verbatim: "·")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                            Button {
                                 store.clearFocusedHosts()
+                            } label: {
+                                Text(verbatim: strings.clearSelection)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
                             }
-                        } label: {
-                            Text(verbatim: title)
-                                .font(.system(size: 11.5, weight: .regular))
-                                .lineLimit(1)
-                                .foregroundStyle(isSelected ? Color(nsColor: .textBackgroundColor) : .secondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3.5)
-                                .background(
-                                    isSelected ? Color.primary : Color.primary.opacity(0.06),
-                                    in: RoundedRectangle(cornerRadius: 5)
-                                )
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                }
+
+                ViewThatFits(in: .vertical) {
+                    hostChipsFlow(allItems)
+                    ScrollView(.vertical) {
+                        hostChipsFlow(allItems)
+                            .subtleScrollbar()
+                    }
+                    .frame(height: 152)
                 }
             }
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle(strings.hideTunnels, isOn: $store.hideTunnels)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 12))
-                Toggle(strings.hideNoise, isOn: $store.hideNoise)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 12))
+            // 开关与杂音降噪规则
+            VStack(alignment: .leading, spacing: 2) {
+                MinimalSwitchRow(title: strings.hideTunnels, isOn: $store.hideTunnels)
+                MinimalSwitchRow(title: strings.hideNoise, isOn: $store.hideNoise)
             }
+            .padding(.horizontal, -8)
 
             HStack(spacing: 6) {
                 TextField(strings.noisePlaceholder, text: $newNoiseInput)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
-                    .padding(.horizontal, 8)
-                    .frame(height: 26)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.15), lineWidth: 1))
+                    .padding(.horizontal, 9)
+                    .frame(height: 27)
+                    .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.14), lineWidth: 1))
                     .onSubmit {
                         addNoisePattern()
                     }
                 SolidMinimalButton(
                     title: strings.add,
-                    disabled: newNoiseInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    disabled: newNoiseInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    height: 27
                 ) {
                     addNoisePattern()
                 }
@@ -333,42 +412,110 @@ struct WorkspaceView: View {
             if store.noisePatterns.isEmpty {
                 Text(verbatim: strings.emptyNoiseRules)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 6))
             } else {
                 ScrollView(.vertical) {
                     VStack(spacing: 4) {
                         ForEach(store.noisePatterns, id: \.self) { rule in
-                            HStack {
+                            HStack(spacing: 8) {
                                 Text(verbatim: rule)
                                     .font(.system(size: 11.5, design: .monospaced))
                                     .lineLimit(1)
-                                Spacer()
-                                Button {
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 4)
+                                MinimalRemoveIconButton(helpText: strings.remove) {
                                     store.removeNoisePattern(rule)
-                                } label: {
-                                    Text(verbatim: strings.remove)
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(AppPalette.status5xx)
                                 }
-                                .buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 5))
+                            .padding(.leading, 9)
+                            .padding(.trailing, 5)
+                            .padding(.vertical, 3)
+                            .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                            )
                         }
                     }
                     .subtleScrollbar()
                 }
-                .frame(maxHeight: 140)
+                .frame(maxHeight: 120)
             }
         }
         .padding(14)
-        .frame(width: 320)
+        .frame(width: 360)
+        .background(Color(nsColor: .textBackgroundColor))
+        .presentationBackground(Color(nsColor: .textBackgroundColor))
+    }
+
+    private func hostChipsFlow(_ allItems: [String?]) -> some View {
+        WrappingFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+            ForEach(Array(allItems.enumerated()), id: \.offset) { _, host in
+                let isSelected = host.map { store.focusedHosts.contains($0) } ?? store.focusedHosts.isEmpty
+                let title = host ?? strings.allHosts
+                HostFilterChip(title: title, isSelected: isSelected) {
+                    if let host {
+                        store.toggleFocusedHost(host)
+                    } else {
+                        store.clearFocusedHosts()
+                    }
+                }
+            }
+        }
     }
 
     private func addNoisePattern() {
         store.addNoisePattern(newNoiseInput)
         newNoiseInput = ""
+    }
+}
+
+private struct HostFilterChip: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    @LocalState private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if isSelected {
+                    Circle()
+                        .fill(AppPalette.status2xx)
+                        .frame(width: 5, height: 5)
+                }
+                Text(verbatim: title)
+                    .font(.system(size: 11.5, weight: isSelected ? .medium : .regular))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(isSelected ? Color.primary : (isHovered ? Color.primary : Color.secondary))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(
+                isSelected
+                    ? AppPalette.status2xx.opacity(0.12)
+                    : Color.primary.opacity(isHovered ? 0.075 : 0.04),
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(
+                        isSelected ? AppPalette.status2xx.opacity(0.40) : Color.clear,
+                        lineWidth: 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .onHover { hovering in
+            isHovered = hovering
+        }
     }
 }
 
@@ -378,21 +525,23 @@ private struct WrappingFlowLayout: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
+        let itemProposal = ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil)
         var currentX: CGFloat = 0
         var currentY: CGFloat = 0
         var lineHeight: CGFloat = 0
         var maxUsedWidth: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if currentX > 0 && currentX + size.width > maxWidth {
+            let rawSize = subview.sizeThatFits(itemProposal)
+            let itemWidth = min(rawSize.width, maxWidth)
+            if currentX > 0 && currentX + itemWidth > maxWidth {
                 currentX = 0
                 currentY += lineHeight + verticalSpacing
                 lineHeight = 0
             }
-            maxUsedWidth = max(maxUsedWidth, currentX + size.width)
-            lineHeight = max(lineHeight, size.height)
-            currentX += size.width + horizontalSpacing
+            maxUsedWidth = max(maxUsedWidth, currentX + itemWidth)
+            lineHeight = max(lineHeight, rawSize.height)
+            currentX += itemWidth + horizontalSpacing
         }
 
         return CGSize(
@@ -402,13 +551,15 @@ private struct WrappingFlowLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let itemProposal = ProposedViewSize(width: bounds.width, height: nil)
         var currentX: CGFloat = bounds.minX
         var currentY: CGFloat = bounds.minY
         var lineHeight: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
+            let rawSize = subview.sizeThatFits(itemProposal)
+            let itemWidth = min(rawSize.width, bounds.width)
+            if currentX > bounds.minX && currentX + itemWidth > bounds.maxX {
                 currentX = bounds.minX
                 currentY += lineHeight + verticalSpacing
                 lineHeight = 0
@@ -416,10 +567,10 @@ private struct WrappingFlowLayout: Layout {
             subview.place(
                 at: CGPoint(x: currentX, y: currentY),
                 anchor: .topLeading,
-                proposal: ProposedViewSize(size)
+                proposal: ProposedViewSize(width: itemWidth, height: rawSize.height)
             )
-            lineHeight = max(lineHeight, size.height)
-            currentX += size.width + horizontalSpacing
+            lineHeight = max(lineHeight, rawSize.height)
+            currentX += itemWidth + horizontalSpacing
         }
     }
 }

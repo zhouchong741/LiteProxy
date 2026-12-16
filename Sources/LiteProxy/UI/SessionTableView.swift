@@ -3,7 +3,6 @@ import SwiftUI
 
 struct SessionTableView: View {
     @Bindable var store: TrafficStore
-    @LocalState private var showColumnPopover: Bool = false
     @LocalState private var hoveredSessionID: UUID?
 
     private var strings: AppStrings {
@@ -52,7 +51,7 @@ struct SessionTableView: View {
         .background(Color(nsColor: .textBackgroundColor))
     }
 
-    // MARK: - 表头栏（白底 36pt，最右侧放无框「列设置」按钮）
+    // MARK: - 表头栏（白底 36pt，零额外列宽占用）
 
     private var tableColumnHeaderBar: some View {
         HStack(spacing: 6) {
@@ -96,65 +95,12 @@ struct SessionTableView: View {
                 Text(verbatim: strings.columnTitle(.time))
                     .frame(width: 56, alignment: .trailing)
             }
-
-            GhostTextButton(
-                title: strings.colSettings,
-                fontSize: 11,
-                height: 22,
-                horizontalPadding: 6
-            ) {
-                showColumnPopover.toggle()
-            }
-            .popover(isPresented: $showColumnPopover, arrowEdge: .bottom) {
-                columnCustomizationPopover
-            }
         }
         .font(.system(size: 11, weight: .medium))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 10)
         .frame(height: 36)
         .background(Color(nsColor: .textBackgroundColor))
-    }
-
-    private var columnCustomizationPopover: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(verbatim: strings.colsTitle)
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer()
-                GhostTextButton(title: strings.colsReset, isPrimaryText: true, fontSize: 11.5, height: 22, horizontalPadding: 6) {
-                    store.resetDefaultColumns()
-                }
-                GhostTextButton(title: strings.colsAll, fontSize: 11.5, height: 22, horizontalPadding: 6) {
-                    store.showAllColumns()
-                }
-            }
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(SessionColumn.allCases) { col in
-                    Toggle(
-                        strings.columnTitle(col),
-                        isOn: Binding(
-                            get: { store.visibleColumns.contains(col) },
-                            set: { _ in store.toggleColumn(col) }
-                        )
-                    )
-                    .toggleStyle(.checkbox)
-                    .disabled(col == .endpoint)
-                    .font(.system(size: 12))
-                }
-            }
-
-            Divider()
-
-            Toggle(strings.autoScroll, isOn: $store.autoScroll)
-                .toggleStyle(.checkbox)
-                .font(.system(size: 12))
-        }
-        .padding(14)
-        .frame(width: 230)
     }
 
     // MARK: - 列表数据行
@@ -245,10 +191,6 @@ struct SessionTableView: View {
                     .foregroundStyle(session.durationMs > 2000 ? AppPalette.status4xx : .secondary)
                     .frame(width: 56, alignment: .trailing)
             }
-
-            // 与表头右侧「列设置」占位对齐
-            Spacer()
-                .frame(width: 48)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -367,5 +309,151 @@ struct SessionTableView: View {
         case "DELETE": return AppPalette.methodDELETE
         default: return .secondary
         }
+    }
+}
+
+private struct ColumnToggleTile: View {
+    let title: String
+    let isChecked: Bool
+    let isLocked: Bool
+    let action: () -> Void
+
+    @LocalState private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                ZStack {
+                    if isLocked {
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(Color.primary.opacity(0.06))
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 7.5))
+                            .foregroundStyle(.secondary)
+                    } else if isChecked {
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(AppPalette.status2xx)
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Color.white)
+                    } else {
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(Color(nsColor: .textBackgroundColor))
+                        RoundedRectangle(cornerRadius: 4)
+                            .stroke(Color.primary.opacity(0.20), lineWidth: 1)
+                    }
+                }
+                .frame(width: 14, height: 14)
+
+                Text(verbatim: title)
+                    .font(.system(size: 12))
+                    .foregroundStyle((isLocked || !isChecked) ? .secondary : .primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                tileBackgroundColor,
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(
+                        (!isLocked && isChecked) ? Color.primary.opacity(0.08) : Color.clear,
+                        lineWidth: 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .disabled(isLocked)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+
+    private var tileBackgroundColor: Color {
+        if isLocked {
+            return Color.clear
+        }
+        if isChecked {
+            return Color.primary.opacity(isHovered ? 0.055 : 0.025)
+        }
+        return isHovered ? Color.primary.opacity(0.045) : Color.clear
+    }
+}
+
+struct ColumnCustomizationPopoverView: View {
+    @Bindable var store: TrafficStore
+
+    private var strings: AppStrings {
+        store.strings
+    }
+
+    var body: some View {
+        let minimalSet = Set(SessionColumn.allCases.filter(\.defaultVisible))
+        let allSet = Set(SessionColumn.allCases)
+        let isMinimal = store.visibleColumns == minimalSet
+        let isAll = store.visibleColumns == allSet
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text(verbatim: strings.colsTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                HStack(spacing: 2) {
+                    SubtleSegmentButton(
+                        title: strings.colsReset,
+                        isActive: isMinimal,
+                        fontSize: 11
+                    ) {
+                        store.resetDefaultColumns()
+                    }
+                    SubtleSegmentButton(
+                        title: strings.colsAll,
+                        isActive: isAll,
+                        fontSize: 11
+                    ) {
+                        store.showAllColumns()
+                    }
+                }
+                .padding(2)
+                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 6))
+            }
+
+            Divider()
+
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 6),
+                    GridItem(.flexible(), spacing: 6)
+                ],
+                spacing: 6
+            ) {
+                ForEach(SessionColumn.allCases) { col in
+                    let isLocked = (col == .endpoint)
+                    let isChecked = store.visibleColumns.contains(col)
+                    ColumnToggleTile(
+                        title: strings.columnTitle(col),
+                        isChecked: isChecked,
+                        isLocked: isLocked
+                    ) {
+                        store.toggleColumn(col)
+                    }
+                }
+            }
+
+            Divider()
+
+            MinimalSwitchRow(title: strings.autoScroll, isOn: $store.autoScroll)
+                .padding(.horizontal, -8)
+        }
+        .padding(14)
+        .frame(width: 276)
+        .background(Color(nsColor: .textBackgroundColor))
+        .presentationBackground(Color(nsColor: .textBackgroundColor))
     }
 }

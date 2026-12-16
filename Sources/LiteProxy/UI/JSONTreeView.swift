@@ -79,6 +79,67 @@ private indirect enum JSONValueNode {
             break
         }
     }
+
+    @discardableResult
+    func collectMatchingAncestorPaths(
+        currentPath: String = "$",
+        query: String,
+        into paths: inout Set<String>
+    ) -> Bool {
+        switch self {
+        case .object(let items):
+            var hasMatch = false
+            for (k, v) in items {
+                let keyMatches = k.localizedCaseInsensitiveContains(query)
+                let childMatches = v.collectMatchingAncestorPaths(
+                    currentPath: "\(currentPath).\(k)",
+                    query: query,
+                    into: &paths
+                )
+                if keyMatches || childMatches {
+                    hasMatch = true
+                }
+            }
+            if hasMatch {
+                paths.insert(currentPath)
+            }
+            return hasMatch
+        case .array(let items):
+            var hasMatch = false
+            for (idx, v) in items.enumerated() {
+                if v.collectMatchingAncestorPaths(
+                    currentPath: "\(currentPath)[\(idx)]",
+                    query: query,
+                    into: &paths
+                ) {
+                    hasMatch = true
+                }
+            }
+            if hasMatch {
+                paths.insert(currentPath)
+            }
+            return hasMatch
+        case .string(let s):
+            return s.localizedCaseInsensitiveContains(query)
+        case .number(let n):
+            return n.localizedCaseInsensitiveContains(query)
+        case .bool(let b):
+            return (b ? "true" : "false").localizedCaseInsensitiveContains(query)
+        case .null:
+            return "null".localizedCaseInsensitiveContains(query)
+        }
+    }
+}
+
+private enum JSONHitPart: Equatable {
+    case key
+    case value
+}
+
+private struct JSONSearchHit: Equatable {
+    let lineID: String
+    let part: JSONHitPart
+    let rangeIndex: Int
 }
 
 private struct FlatJSONLine: Identifiable {
@@ -101,6 +162,8 @@ struct JSONTreeView: View {
     let searchQuery: String
     let emptyText: String
     let copiedLabel: String
+    var activeMatchIndex: Int = 0
+    var onMatchCountChange: ((Int) -> Void)? = nil
 
     @LocalState private var collapsedPaths: Set<String> = []
     @LocalState private var parsedNode: JSONValueNode?
@@ -113,41 +176,70 @@ struct JSONTreeView: View {
     var body: some View {
         Group {
             if data.isEmpty {
-                Text(verbatim: emptyText)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                emptyStateView
             } else if let node = parsedNode {
                 let flatLines = buildFlatLines(node: node)
-                ScrollView(.vertical) {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(flatLines) { line in
-                            JSONTreeRowView(
-                                line: line,
-                                searchQuery: cleanSearch,
-                                copiedLabel: copiedLabel,
-                                onToggle: {
-                                    if collapsedPaths.contains(line.jsonPath) {
-                                        collapsedPaths.remove(line.jsonPath)
-                                    } else {
-                                        collapsedPaths.insert(line.jsonPath)
+                let hits = collectHits(in: flatLines, query: cleanSearch)
+                let totalHits = hits.count
+                let normalizedIdx = totalHits > 0 ? ((activeMatchIndex % totalHits) + totalHits) % totalHits : -1
+                let activeHit = normalizedIdx >= 0 ? hits[normalizedIdx] : nil
+
+                ScrollViewReader { scrollProxy in
+                    ScrollView(.vertical) {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(flatLines) { line in
+                                let keyHitIdx = (activeHit?.lineID == line.id && activeHit?.part == .key) ? activeHit?.rangeIndex : nil
+                                let valHitIdx = (activeHit?.lineID == line.id && activeHit?.part == .value) ? activeHit?.rangeIndex : nil
+                                let isActiveRow = (activeHit?.lineID == line.id)
+
+                                JSONTreeRowView(
+                                    line: line,
+                                    searchQuery: cleanSearch,
+                                    activeKeyHitIndex: keyHitIdx,
+                                    activeValueHitIndex: valHitIdx,
+                                    isActiveMatchRow: isActiveRow,
+                                    copiedLabel: copiedLabel,
+                                    onToggle: {
+                                        if collapsedPaths.contains(line.jsonPath) {
+                                            collapsedPaths.remove(line.jsonPath)
+                                        } else {
+                                            collapsedPaths.insert(line.jsonPath)
+                                        }
+                                    },
+                                    onCopyKey: { key in
+                                        copyToClipboard(key)
+                                    },
+                                    onCopyValue: {
+                                        copyToClipboard(line.copyableValue)
                                     }
-                                },
-                                onCopyKey: { key in
-                                    copyToClipboard(key)
-                                },
-                                onCopyValue: {
-                                    copyToClipboard(line.copyableValue)
-                                }
-                            )
+                                )
+                                .id(line.id)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .subtleScrollbar()
+                    }
+                    .background(Color(nsColor: .textBackgroundColor))
+                    .onChange(of: totalHits, initial: true) { _, newCount in
+                        DispatchQueue.main.async {
+                            onMatchCountChange?(newCount)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .subtleScrollbar()
+                    .onChange(of: activeHit?.lineID) { _, targetID in
+                        guard let targetID else { return }
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            scrollProxy.scrollTo(targetID, anchor: .center)
+                        }
+                    }
+                    .onChange(of: activeMatchIndex) { _, _ in
+                        guard let targetID = activeHit?.lineID else { return }
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            scrollProxy.scrollTo(targetID, anchor: .center)
+                        }
+                    }
                 }
-                .background(Color(nsColor: .textBackgroundColor))
             } else {
                 plainTextFallbackView
             }
@@ -159,33 +251,132 @@ struct JSONTreeView: View {
         .onChange(of: data) { _, _ in
             syncParsedStateIfNeeded()
         }
+        .onChange(of: cleanSearch) { _, query in
+            expandMatchingAncestorsIfNeeded(query: query)
+        }
+    }
+
+    private var emptyStateView: some View {
+        Text(verbatim: emptyText)
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onAppear {
+                DispatchQueue.main.async {
+                    onMatchCountChange?(0)
+                }
+            }
     }
 
     private var plainTextFallbackView: some View {
         let rawText = String(decoding: data, as: UTF8.self)
         let lines = rawText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let query = cleanSearch
+        let hits = collectPlainTextHits(in: lines, query: query)
+        let totalHits = hits.count
+        let normalizedIdx = totalHits > 0 ? ((activeMatchIndex % totalHits) + totalHits) % totalHits : -1
+        let activeHit = normalizedIdx >= 0 ? hits[normalizedIdx] : nil
 
-        return ScrollView(.vertical) {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, lineText in
-                    let isMatch = !query.isEmpty && lineText.localizedCaseInsensitiveContains(query)
-                    Text(verbatim: lineText)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(isMatch ? Color.yellow.opacity(0.22) : Color.clear, in: RoundedRectangle(cornerRadius: 3))
+        return ScrollViewReader { scrollProxy in
+            ScrollView(.vertical) {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { idx, lineText in
+                        let lineID = "plain-\(idx)"
+                        let isActiveRow = (activeHit?.lineID == lineID)
+                        let activeRangeIdx = isActiveRow ? activeHit?.rangeIndex : nil
+                        let displayText = highlightedJSONAttributedString(
+                            lineText,
+                            query: query,
+                            baseColor: .primary,
+                            baseWeight: .regular,
+                            activeRangeIndex: activeRangeIdx
+                        )
+
+                        Text(displayText)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                isActiveRow ? AppPalette.status4xx.opacity(0.038) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 4)
+                            )
+                            .overlay(alignment: .leading) {
+                                if isActiveRow {
+                                    RoundedRectangle(cornerRadius: 1)
+                                        .fill(AppPalette.status4xx.opacity(0.55))
+                                        .frame(width: 2)
+                                        .padding(.vertical, 2)
+                                }
+                            }
+                            .id(lineID)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .subtleScrollbar()
+            }
+            .background(Color(nsColor: .textBackgroundColor))
+            .onChange(of: totalHits, initial: true) { _, newCount in
+                DispatchQueue.main.async {
+                    onMatchCountChange?(newCount)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .subtleScrollbar()
+            .onChange(of: activeHit?.lineID) { _, targetID in
+                guard let targetID else { return }
+                withAnimation(.easeOut(duration: 0.16)) {
+                    scrollProxy.scrollTo(targetID, anchor: .center)
+                }
+            }
+            .onChange(of: activeMatchIndex) { _, _ in
+                guard let targetID = activeHit?.lineID else { return }
+                withAnimation(.easeOut(duration: 0.16)) {
+                    scrollProxy.scrollTo(targetID, anchor: .center)
+                }
+            }
         }
-        .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    private func expandMatchingAncestorsIfNeeded(query: String) {
+        guard !query.isEmpty, let node = parsedNode else { return }
+        var ancestorPaths = Set<String>()
+        node.collectMatchingAncestorPaths(query: query, into: &ancestorPaths)
+        if !ancestorPaths.isEmpty {
+            collapsedPaths.subtract(ancestorPaths)
+        }
+    }
+
+    private func collectHits(in lines: [FlatJSONLine], query: String) -> [JSONSearchHit] {
+        guard !query.isEmpty else { return [] }
+        var result: [JSONSearchHit] = []
+        for line in lines where !line.isClosingBrace {
+            if let key = line.key {
+                let count = occurrenceRanges(in: "\"\(key)\"", query: query).count
+                for idx in 0..<count {
+                    result.append(JSONSearchHit(lineID: line.id, part: .key, rangeIndex: idx))
+                }
+            }
+            if let display = line.primitiveDisplay {
+                let count = occurrenceRanges(in: display, query: query).count
+                for idx in 0..<count {
+                    result.append(JSONSearchHit(lineID: line.id, part: .value, rangeIndex: idx))
+                }
+            }
+        }
+        return result
+    }
+
+    private func collectPlainTextHits(in lines: [String], query: String) -> [JSONSearchHit] {
+        guard !query.isEmpty else { return [] }
+        var result: [JSONSearchHit] = []
+        for (lineIdx, text) in lines.enumerated() {
+            let count = occurrenceRanges(in: text, query: query).count
+            for idx in 0..<count {
+                result.append(JSONSearchHit(lineID: "plain-\(lineIdx)", part: .value, rangeIndex: idx))
+            }
+        }
+        return result
     }
 
     private func syncParsedStateIfNeeded() {
@@ -327,6 +518,9 @@ struct JSONTreeView: View {
 private struct JSONTreeRowView: View {
     let line: FlatJSONLine
     let searchQuery: String
+    let activeKeyHitIndex: Int?
+    let activeValueHitIndex: Int?
+    let isActiveMatchRow: Bool
     let copiedLabel: String
     let onToggle: () -> Void
     let onCopyKey: (String) -> Void
@@ -336,13 +530,6 @@ private struct JSONTreeRowView: View {
     @LocalState private var didCopyKey: Bool = false
 
     private let rowUnitHeight: CGFloat = 18
-
-    private var matchesSearch: Bool {
-        guard !searchQuery.isEmpty, !line.isClosingBrace else { return false }
-        if let k = line.key, k.localizedCaseInsensitiveContains(searchQuery) { return true }
-        if let p = line.primitiveDisplay, p.localizedCaseInsensitiveContains(searchQuery) { return true }
-        return false
-    }
 
     var body: some View {
         if line.isContainer {
@@ -377,9 +564,14 @@ private struct JSONTreeRowView: View {
                     .frame(minHeight: rowUnitHeight, alignment: .leading)
             } else {
                 if let key = line.key {
-                    Text(verbatim: "\"\(key)\"")
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .foregroundStyle(AppPalette.jsonKey)
+                    let keyAttr = highlightedJSONAttributedString(
+                        "\"\(key)\"",
+                        query: searchQuery,
+                        baseColor: AppPalette.jsonKey,
+                        baseWeight: .medium,
+                        activeRangeIndex: activeKeyHitIndex
+                    )
+                    Text(keyAttr)
                         .fixedSize(horizontal: true, vertical: false)
                         .background {
                             if didCopyKey {
@@ -412,10 +604,15 @@ private struct JSONTreeRowView: View {
                         .fixedSize(horizontal: true, vertical: false)
                         .frame(minHeight: rowUnitHeight, alignment: .leading)
                 } else if let display = line.primitiveDisplay, let kind = line.primitiveKind {
+                    let valAttr = highlightedJSONAttributedString(
+                        display,
+                        query: searchQuery,
+                        baseColor: color(for: kind),
+                        baseWeight: .regular,
+                        activeRangeIndex: activeValueHitIndex
+                    )
                     HStack(alignment: .top, spacing: 6) {
-                        Text(verbatim: display)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(color(for: kind))
+                        Text(valAttr)
                             .textSelection(.enabled)
                             .multilineTextAlignment(.leading)
                             .frame(minHeight: rowUnitHeight, alignment: .leading)
@@ -433,14 +630,22 @@ private struct JSONTreeRowView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 6)
         .padding(.vertical, 1.5)
         .background(
-            matchesSearch
-                ? Color.yellow.opacity(0.22)
+            isActiveMatchRow
+                ? AppPalette.status4xx.opacity(0.038)
                 : (isHovered ? Color.primary.opacity(0.022) : Color.clear),
             in: RoundedRectangle(cornerRadius: 4)
         )
+        .overlay(alignment: .leading) {
+            if isActiveMatchRow {
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(AppPalette.status4xx.opacity(0.55))
+                    .frame(width: 2)
+                    .padding(.vertical, 2)
+            }
+        }
         .overlay(alignment: .trailing) {
             if didCopyKey {
                 Text(verbatim: "✓ \(copiedLabel)")
@@ -470,4 +675,41 @@ private struct JSONTreeRowView: View {
         case .null: return AppPalette.jsonNull
         }
     }
+}
+
+private func occurrenceRanges(in raw: String, query: String) -> [Range<String.Index>] {
+    guard !query.isEmpty else { return [] }
+    var ranges: [Range<String.Index>] = []
+    var start = raw.startIndex
+    while start < raw.endIndex,
+          let found = raw.range(of: query, options: [.caseInsensitive], range: start..<raw.endIndex) {
+        ranges.append(found)
+        start = found.upperBound
+    }
+    return ranges
+}
+
+private func highlightedJSONAttributedString(
+    _ raw: String,
+    query: String,
+    baseColor: Color,
+    baseWeight: Font.Weight,
+    activeRangeIndex: Int?
+) -> AttributedString {
+    var attr = AttributedString(raw)
+    attr.font = .system(size: 12, weight: baseWeight, design: .monospaced)
+    attr.foregroundColor = baseColor
+
+    let ranges = occurrenceRanges(in: raw, query: query)
+    for (idx, strRange) in ranges.enumerated() {
+        guard let attrRange = Range(strRange, in: attr) else { continue }
+        if idx == activeRangeIndex {
+            attr[attrRange].backgroundColor = AppPalette.status4xx.opacity(0.24)
+            attr[attrRange].underlineStyle = Text.LineStyle(pattern: .solid, color: AppPalette.status4xx.opacity(0.55))
+            attr[attrRange].font = .system(size: 12, weight: .semibold, design: .monospaced)
+        } else {
+            attr[attrRange].backgroundColor = AppPalette.status4xx.opacity(0.13)
+        }
+    }
+    return attr
 }

@@ -49,7 +49,7 @@ struct AppStrings: Sendable {
     // MARK: - 列表与列设置
     var colSettings: String { zh ? "列设置" : "Columns" }
     var colsTitle: String { zh ? "自定义显示列" : "Visible Columns" }
-    var colsReset: String { zh ? "恢复精简" : "Minimal" }
+    var colsReset: String { zh ? "精简" : "Minimal" }
     var colsAll: String { zh ? "全选" : "All" }
     var autoScroll: String { zh ? "收到新请求时自动滚动" : "Auto-scroll on new traffic" }
     var emptyList: String { zh ? "当前筛选条件下暂无记录" : "No matching sessions" }
@@ -74,6 +74,8 @@ struct AppStrings: Sendable {
     var noiseTitle: String { zh ? "域名聚焦与杂音降噪" : "Domain Focus & Noise Rules" }
     var hostFocus: String { zh ? "域名聚焦" : "Focus Host" }
     var allHosts: String { zh ? "全部域名" : "All Hosts" }
+    func selectedCount(_ count: Int) -> String { zh ? "已选 \(count) 项" : "\(count) selected" }
+    var clearSelection: String { zh ? "清空" : "Clear" }
     var hideTunnels: String { zh ? "隐藏 CONNECT 隧道" : "Hide CONNECT Tunnels" }
     var hideNoise: String { zh ? "隐藏匹配下列规则的杂音请求" : "Hide requests matching noise rules" }
     var noisePlaceholder: String { zh ? "输入路径或域名关键字..." : "Add host or path keyword..." }
@@ -81,30 +83,35 @@ struct AppStrings: Sendable {
 
     // MARK: - 代理配置与证书弹窗
     var setupTitle: String { zh ? "代理配置与手机证书" : "Proxy Setup & Certificate" }
-    var proxyAddrLabel: String { zh ? "手机 Wi-Fi 代理地址" : "Mobile Wi-Fi Proxy" }
-    var portLabel: String { zh ? "监听端口" : "Listen Port" }
-    var applyAndRestart: String { zh ? "应用并重启" : "Apply" }
-    var stopProxy: String { zh ? "停止监听" : "Stop" }
-    var startProxy: String { zh ? "启动监听" : "Start" }
+    func proxyListeningBadge(_ port: Int) -> String { zh ? "监听中 :\(port)" : "Listening :\(port)" }
+    var proxyStoppedBadge: String { zh ? "已停止" : "Stopped" }
+    var proxyAddrLabel: String { zh ? "手机 Wi-Fi 代理" : "Mobile Wi-Fi Proxy" }
+    var portLabel: String { zh ? "端口" : "Port" }
+    var applyAndRestart: String { zh ? "应用" : "Apply" }
+    var stopProxy: String { zh ? "停止" : "Stop" }
+    var startProxy: String { zh ? "启动" : "Start" }
     var multiLanIPPrefix: String { zh ? "其他网卡 IP：" : "Other LAN IPs: " }
-    var certGuideTitle: String { zh ? "手机安装并信任根证书（仅首次需要）" : "Mobile Root CA Setup (First Time Only)" }
+    var certGuideTitle: String { zh ? "手机安装并信任根证书" : "Mobile Root CA Setup" }
+    var certFirstTimeTag: String { zh ? "仅首次需要" : "First time only" }
     var certUrlHint: String {
         zh
-            ? "手机连好代理后，用浏览器访问 http://mitm.it 或扫描左侧二维码即可下载证书。"
-            : "After configuring proxy on mobile, open http://mitm.it or scan the QR code."
+            ? "手机连好 Wi-Fi 代理后，扫描左侧二维码或访问 http://mitm.it 下载根证书。"
+            : "Connect mobile Wi-Fi proxy first, then scan the QR code or open http://mitm.it."
     }
-    var certIOSStep: String {
+    var certIOSStepBody: String {
         zh
-            ? "iOS：Safari 下载描述文件 → 设置「已下载描述文件」安装 → 设置 > 通用 > 关于本机 > 证书信任设置 开启 LiteProxy Root CA。"
-            : "iOS: Allow profile in Safari → Settings > Profile Downloaded > Install → Settings > General > About > Certificate Trust Settings."
+            ? "Safari 下载描述文件 → 设置「已下载描述文件」安装 → 关于本机 > 证书信任设置开启信任。"
+            : "Allow profile in Safari → Settings > Profile Downloaded > Install → About > Certificate Trust Settings."
     }
-    var certAndroidStep: String {
+    var certAndroidStepBody: String {
         zh
-            ? "Android：下载 .cer 文件后，在 设置 > 安全/加密与凭据 > 安装 CA 证书 中选择导入。"
-            : "Android: Download .cer file → Settings > Security / Encryption & credentials > Install CA certificate."
+            ? "下载 .cer 文件 → 设置 > 安全/加密与凭据 > 安装 CA 证书中导入。"
+            : "Download .cer file → Settings > Security / Encryption & credentials > Install CA certificate."
     }
     var exportCert: String { zh ? "导出证书 (.cer)" : "Export CA (.cer)" }
     var revealInFinder: String { zh ? "在 Finder 中显示" : "Reveal in Finder" }
+    var scanToDownloadCA: String { zh ? "扫码下载根证书" : "Scan to download CA" }
+    var urlCopied: String { zh ? "已复制链接" : "URL Copied" }
     var sendDemo: String { zh ? "发送演示流量" : "Send Demo Traffic" }
     var sendingDemo: String { zh ? "发送中..." : "Sending..." }
     var bypassTitle: String { zh ? "SSL 免解密白名单" : "SSL Bypass Domains" }
@@ -114,6 +121,7 @@ struct AppStrings: Sendable {
             : "Matching hosts bypass HTTPS MITM via transparent TCP tunnel (supports *.domain.com)."
     }
     var bypassPlaceholder: String { zh ? "输入要跳过解密的域名，如 *.wechat.com" : "Enter host to bypass, e.g. *.wechat.com" }
+    var emptyBypassList: String { zh ? "暂未配置免解密域名" : "No bypass domains configured" }
 
     // MARK: - 检查器
     var emptySelection: String { zh ? "选择左侧任意记录查看请求与响应详情" : "Select a session on the left to inspect request and response" }

@@ -27,6 +27,13 @@ struct InspectorsView: View {
     @LocalState private var resTab: ResponseInspectorTab = .body
     @LocalState private var reqSearchQuery: String = ""
     @LocalState private var resSearchQuery: String = ""
+    @LocalState private var reqMatchIndex: Int = 0
+    @LocalState private var reqMatchCount: Int = 0
+    @LocalState private var resMatchIndex: Int = 0
+    @LocalState private var resMatchCount: Int = 0
+    @LocalState private var resSearchFocusToken: Int = 0
+    @LocalState private var isReqSearchFocused: Bool = false
+    @LocalState private var isResSearchFocused: Bool = false
     @LocalState private var lastAutoSessionID: UUID?
     @LocalState private var lastAutoWasSSE: Bool = false
 
@@ -53,7 +60,17 @@ struct InspectorsView: View {
                 .onChange(of: session.id, initial: true) { _, _ in
                     reqSearchQuery = ""
                     resSearchQuery = ""
+                    reqMatchIndex = 0
+                    reqMatchCount = 0
+                    resMatchIndex = 0
+                    resMatchCount = 0
                     autoSelectBestTabs(for: session, force: true)
+                }
+                .onChange(of: reqSearchQuery) { _, _ in
+                    reqMatchIndex = 0
+                }
+                .onChange(of: resSearchQuery) { _, _ in
+                    resMatchIndex = 0
                 }
                 .onChange(of: session.isSSE) { _, newValue in
                     if newValue && !lastAutoWasSSE {
@@ -71,6 +88,13 @@ struct InspectorsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .clipped()
         .background(Color(nsColor: .textBackgroundColor))
+        .onReceive(NotificationCenter.default.publisher(for: .focusResponseSearch)) { _ in
+            guard let session, session.state != .tunnel, !session.isSSE else { return }
+            if resTab != .body {
+                resTab = .body
+            }
+            resSearchFocusToken += 1
+        }
     }
 
     private func autoSelectBestTabs(for session: TrafficSession, force: Bool) {
@@ -126,21 +150,13 @@ struct InspectorsView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 10) {
-                Text(verbatim: session.resultDisplay)
-                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(statusColor(session).opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(statusTextColor(session))
-                    .fixedSize()
-
-                Text(verbatim: session.clientIP)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-            }
-            .fixedSize()
+            Text(verbatim: session.resultDisplay)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(statusColor(session).opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
+                .foregroundStyle(statusTextColor(session))
+                .fixedSize()
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
@@ -185,26 +201,17 @@ struct InspectorsView: View {
 
                 Spacer(minLength: 6)
 
-                HStack(spacing: 8) {
-                    if reqTab == .body && !session.requestBody.isEmpty {
-                        inlineSearchField(text: $reqSearchQuery, placeholder: strings.inPageSearch)
-                    } else {
-                        Text(verbatim: "\(String(session.requestHeaders.count)) headers")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-
-                    GhostCopyIconButton {
-                        if reqTab == .body && !session.requestBody.isEmpty {
-                            let text = JSONHighlighter.prettyPrint(session.requestBody)
-                                ?? String(decoding: session.requestBody, as: UTF8.self)
-                            copyToClipboard(text)
-                        } else {
-                            copyToClipboard(session.rawRequestText())
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        if !(reqTab == .body && !session.requestBody.isEmpty) {
+                            Text(verbatim: "\(String(session.requestHeaders.count)) headers")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
                         }
+                        requestRightControls(session)
                     }
-                    .help(strings.copy)
+                    requestRightControls(session)
                 }
             }
             .padding(.horizontal, 14)
@@ -224,14 +231,12 @@ struct InspectorsView: View {
                             KeyValueItem(name: "Client IP", value: session.clientIP)
                         ] + session.requestHeaders,
                         emptyText: strings.noReqHeaders,
-                        hintText: strings.clickToCopyRow,
                         copiedLabel: strings.copied
                     )
                 case .params:
                     KeyValueTableView(
                         items: session.queryParams,
                         emptyText: strings.noParams,
-                        hintText: strings.clickToCopyRow,
                         copiedLabel: strings.copied
                     )
                 case .body:
@@ -239,7 +244,11 @@ struct InspectorsView: View {
                         data: session.requestBody,
                         searchQuery: reqSearchQuery,
                         emptyText: strings.noReqBody,
-                        copiedLabel: strings.copied
+                        copiedLabel: strings.copied,
+                        activeMatchIndex: reqMatchIndex,
+                        onMatchCountChange: { count in
+                            reqMatchCount = count
+                        }
                     )
                 case .raw:
                     MonospaceScrollView(text: session.rawRequestText())
@@ -286,28 +295,15 @@ struct InspectorsView: View {
 
                 Spacer(minLength: 6)
 
-                HStack(spacing: 8) {
-                    Text(verbatim: "\(session.formattedBodySize) · \(session.formattedDuration)")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-
-                    if resTab == .body && !session.isSSE {
-                        inlineSearchField(text: $resSearchQuery, placeholder: strings.inPageSearch)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Text(verbatim: "\(session.formattedBodySize) · \(session.formattedDuration)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                        responseRightControls(session)
                     }
-
-                    GhostCopyIconButton {
-                        if resTab == .body && !session.isSSE {
-                            let text = JSONHighlighter.prettyPrint(session.responseBody)
-                                ?? String(decoding: session.responseBody, as: UTF8.self)
-                            copyToClipboard(text)
-                        } else if session.isSSE && resTab == .sse {
-                            copyToClipboard(session.sseMergedText.isEmpty ? session.rawResponseText() : session.sseMergedText)
-                        } else {
-                            copyToClipboard(session.rawResponseText())
-                        }
-                    }
-                    .help(strings.copy)
+                    responseRightControls(session)
                 }
             }
             .padding(.horizontal, 14)
@@ -336,7 +332,11 @@ struct InspectorsView: View {
                             data: session.responseBody,
                             searchQuery: resSearchQuery,
                             emptyText: responseEmptyMessage(session),
-                            copiedLabel: strings.copied
+                            copiedLabel: strings.copied,
+                            activeMatchIndex: resMatchIndex,
+                            onMatchCountChange: { count in
+                                resMatchCount = count
+                            }
                         )
                     }
                 case .headers:
@@ -347,7 +347,6 @@ struct InspectorsView: View {
                             KeyValueItem(name: "Size", value: session.formattedBodySize)
                         ] + session.responseHeaders,
                         emptyText: strings.waitingResHeaders,
-                        hintText: strings.clickToCopyRow,
                         copiedLabel: strings.copied
                     )
                 case .raw:
@@ -360,30 +359,172 @@ struct InspectorsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func inlineSearchField(text: Binding<String>, placeholder: String) -> some View {
-        HStack(spacing: 4) {
-            TextField(placeholder, text: text)
-                .textFieldStyle(.plain)
-                .font(.system(size: 11.5))
+    private func requestRightControls(_ session: TrafficSession) -> some View {
+        HStack(spacing: 8) {
+            if reqTab == .body && !session.requestBody.isEmpty {
+                inlineSearchField(
+                    text: $reqSearchQuery,
+                    placeholder: strings.inPageSearch,
+                    width: 176,
+                    isFocused: $isReqSearchFocused,
+                    matchIndex: $reqMatchIndex,
+                    matchCount: reqMatchCount
+                )
+            }
+
+            GhostCopyIconButton {
+                if reqTab == .body && !session.requestBody.isEmpty {
+                    let text = JSONHighlighter.prettyPrint(session.requestBody)
+                        ?? String(decoding: session.requestBody, as: UTF8.self)
+                    copyToClipboard(text)
+                } else {
+                    copyToClipboard(session.rawRequestText())
+                }
+            }
+            .help(strings.copy)
+        }
+        .fixedSize()
+    }
+
+    private func responseRightControls(_ session: TrafficSession) -> some View {
+        HStack(spacing: 8) {
+            if resTab == .body && !session.isSSE {
+                inlineSearchField(
+                    text: $resSearchQuery,
+                    placeholder: strings.inPageSearch,
+                    width: 192,
+                    shortcutHint: "⌘F",
+                    focusToken: resSearchFocusToken,
+                    isFocused: $isResSearchFocused,
+                    matchIndex: $resMatchIndex,
+                    matchCount: resMatchCount
+                )
+                .help("\(strings.inPageSearch) (⌘F)")
+            }
+
+            GhostCopyIconButton {
+                if resTab == .body && !session.isSSE {
+                    let text = JSONHighlighter.prettyPrint(session.responseBody)
+                        ?? String(decoding: session.responseBody, as: UTF8.self)
+                    copyToClipboard(text)
+                } else if session.isSSE && resTab == .sse {
+                    copyToClipboard(session.sseMergedText.isEmpty ? session.rawResponseText() : session.sseMergedText)
+                } else {
+                    copyToClipboard(session.rawResponseText())
+                }
+            }
+            .help(strings.copy)
+        }
+        .fixedSize()
+    }
+
+    private func inlineSearchField(
+        text: Binding<String>,
+        placeholder: String,
+        width: CGFloat = 192,
+        shortcutHint: String? = nil,
+        focusToken: Int = 0,
+        isFocused: Binding<Bool>,
+        matchIndex: Binding<Int>,
+        matchCount: Int
+    ) -> some View {
+        let hasQuery = !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let displayIdx = matchCount > 0 ? ((matchIndex.wrappedValue % matchCount) + matchCount) % matchCount + 1 : 0
+
+        let stepNext = {
+            guard matchCount > 0 else { return }
+            matchIndex.wrappedValue = (matchIndex.wrappedValue + 1) % matchCount
+        }
+        let stepPrev = {
+            guard matchCount > 0 else { return }
+            matchIndex.wrappedValue = (matchIndex.wrappedValue - 1 + matchCount) % matchCount
+        }
+
+        return HStack(spacing: 4) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 10.5, weight: .regular))
+                .foregroundStyle(Color.secondary.opacity(isFocused.wrappedValue ? 0.72 : 0.48))
+
+            StableSearchField(
+                text: text,
+                placeholder: placeholder,
+                fontSize: 11.5,
+                focusToken: focusToken,
+                onFocusChange: { focused in
+                    isFocused.wrappedValue = focused
+                },
+                onSubmit: stepNext,
+                onShiftSubmit: stepPrev
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
             if !text.wrappedValue.isEmpty {
+                if hasQuery {
+                    Text(verbatim: matchCount > 0 ? "\(displayIdx)/\(matchCount)" : "0")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(matchCount > 0 ? AnyShapeStyle(.tertiary) : AnyShapeStyle(AppPalette.status5xx))
+                        .fixedSize()
+
+                    HStack(spacing: 0) {
+                        Button(action: stepPrev) {
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 15, height: 16)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(matchCount == 0)
+                        .opacity(matchCount == 0 ? 0.35 : 1)
+
+                        Button(action: stepNext) {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 15, height: 16)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(matchCount == 0)
+                        .opacity(matchCount == 0 ? 0.35 : 1)
+                    }
+                }
+
                 Button {
                     text.wrappedValue = ""
+                    matchIndex.wrappedValue = 0
                 } label: {
-                    Text(verbatim: "×")
-                        .font(.system(size: 12))
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(.secondary)
+                        .frame(width: 15, height: 16)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+            } else if let shortcutHint {
+                Text(verbatim: shortcutHint)
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(Color.secondary.opacity(0.50))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 3.5))
+                    .fixedSize()
             }
         }
-        .padding(.horizontal, 8)
-        .frame(minWidth: 72, idealWidth: 112, maxWidth: 128)
-        .frame(height: 24)
-        .background(Color.clear)
-        .overlay(
-            RoundedRectangle(cornerRadius: 5)
-                .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+        .padding(.horizontal, 7)
+        .frame(width: width, height: 24)
+        .background(
+            Color.primary.opacity(0.022),
+            in: RoundedRectangle(cornerRadius: 6)
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(
+                    Color.primary.opacity(isFocused.wrappedValue ? 0.14 : 0.08),
+                    lineWidth: 1
+                )
+        )
+        .animation(.easeOut(duration: 0.12), value: isFocused.wrappedValue)
     }
 
     private func responseEmptyMessage(_ session: TrafficSession) -> String {
@@ -450,7 +591,6 @@ private enum CopiedPart: Equatable {
 struct KeyValueTableView: View {
     let items: [KeyValueItem]
     let emptyText: String
-    let hintText: String
     let copiedLabel: String
 
     @LocalState private var copiedPart: CopiedPart?
@@ -541,12 +681,6 @@ struct KeyValueTableView: View {
                             }
                         }
                     }
-
-                    Text(verbatim: hintText)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 10)
                 }
                 .padding(.vertical, 6)
                 .subtleScrollbar()
