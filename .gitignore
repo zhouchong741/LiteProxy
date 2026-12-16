@@ -1,0 +1,21 @@
+# macOS
+.DS_Store
+
+# SwiftPM & Build Artifacts
+.build/
+.swiftpm/
+dist/
+/*.app
+
+# Xcode
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+
+# Certificates & Private Keys (safety guard)
+*.pem
+*.key
+*.cer
+*.crt
+*.p12
